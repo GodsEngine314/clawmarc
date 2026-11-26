@@ -11,6 +11,8 @@ dependencies = ["cryptography", "numpy", "psutil", "zstandard", "pyyaml"]
 
 [project.optional-dependencies]
 embed = ["torch", "sentence-transformers", "transformers"]
+# jina-v3 / jina-v4 remote code; peft 0.22 silently skips jina-v4's LoRA adapters
+remote = ["einops", "requests", "peft==0.15.2"]
 mldr = ["huggingface-hub"]
 msmarco = ["ir-datasets"]
 images = ["Pillow"]

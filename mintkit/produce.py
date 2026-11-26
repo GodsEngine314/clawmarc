@@ -86,7 +86,7 @@ class _RecordingTokenizer:
 class DirectEncoder:
     """Run planned token ids through the model's own modules (transformer, pooling, normalize)."""
 
-    def __init__(self, model, device):
+    def __init__(self, model, device, doc_prefix="", input_prefix=""):
         import torch
 
         tokenizer = model.tokenizer
@@ -96,10 +96,13 @@ class DirectEncoder:
         if not inner or start is None:
             raise ValueError("Cannot locate the special-token template of the tokenizer")
         self.prefix, self.suffix = list(full[:start]), list(full[start + len(inner):])
+        if doc_prefix:  # e5 "passage: ": the model's input contract, outside the chunk's body-token budget
+            self.prefix += tokenizer(doc_prefix.rstrip(), add_special_tokens=False)["input_ids"]
         self.pad = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else 0
         self.token_types = "token_type_ids" in getattr(tokenizer, "model_input_names", ())
         self.limit = (model.max_seq_length or tokenizer.model_max_length) - len(self.prefix) - len(self.suffix)
         self.model, self.device, self.torch = model, device, torch
+        self.input_prefix = input_prefix
         self.pin = device.startswith("cuda")
 
     def __call__(self, id_lists, batch_size):
@@ -121,7 +124,9 @@ class DirectEncoder:
                 tensor = torch.from_numpy(value)
                 if self.pin:
                     tensor = tensor.pin_memory()
-                tensors[key] = tensor.to(self.device, non_blocking=self.pin)
+                tensors[self.input_prefix + key] = tensor.to(self.device, non_blocking=self.pin)
+            if self.input_prefix:
+                tensors[self.input_prefix + "indices"] = list(range(len(rows)))
             with torch.inference_mode():
                 pooled = self.model(tensors)["sentence_embedding"]
                 parts.append(torch.nn.functional.normalize(pooled.float(), dim=-1).cpu().numpy())
@@ -224,9 +229,10 @@ class Producer:
             if getattr(self.args, "direct_ids", False):
                 from torch.nn import Module
 
-                if not isinstance(self.model, Module) or self.spec.task_adapter:
+                if not isinstance(self.model, Module):
                     raise ValueError(f"{self.spec.alias} does not support --direct-ids; pass --no-direct-ids")
-                self.direct = DirectEncoder(self.model, self.args.device)
+                if self.spec.direct_ids:
+                    self.direct = DirectEncoder(self.model, self.args.device, self.spec.doc_prefix, self.spec.input_prefix)
         with self.timing.measure("warmup", accelerator=True):
             self.model.encode(["mintkit warm-up"], normalize_embeddings=True, show_progress_bar=False)
 
@@ -324,7 +330,7 @@ class Producer:
                         else:
                             options = {"batch_size": self.args.batch_chunks} if self.args.threads else {}
                             values = self.model.encode(
-                                [item[2].text for item in batch], normalize_embeddings=True,
+                                [self.spec.doc_prefix + item[2].text for item in batch], normalize_embeddings=True,
                                 convert_to_numpy=True, show_progress_bar=False, **options,
                             )
                         if values.shape != (len(batch), self.spec.dim) or not np.isfinite(values).all():
@@ -383,7 +389,9 @@ class Producer:
                 policy["chunk_inputs_sha256"] = digest.hexdigest()
         policy["mrl"] = {"native_dim": self.spec.dim, "card_dim": dim, "mrl_trained": self.spec.mrl}
         policy["precision"] = self.precision
-        policy["encoder_inputs"] = "planned-token-ids" if getattr(self.args, "direct_ids", False) else "decoded-chunk-text"
+        policy["encoder_inputs"] = "planned-token-ids" if self.direct is not None else "decoded-chunk-text"
+        if self.spec.doc_prefix:
+            policy["document_prefix"] = self.spec.doc_prefix
         card, meta = _ref.pack_and_sign(
             prep, embedding, policy, self.args, signing=self.signing,
             include_preimage=self.args.include_preimage, record_title_source=True,

@@ -115,12 +115,17 @@ def chunk_level(model, half):
         plan, chunk_ids = producer._plan(producer.prepare(doc), producer.reductions[0])
         texts += plan.texts
         ids += [list(item) for item in chunk_ids]
+    prefix = producer.spec.doc_prefix
     same = [tokenizer.encode(text, add_special_tokens=False) == item for text, item in zip(texts, ids, strict=True)]
-    encoded = producer.model.encode(texts, batch_size=64, normalize_embeddings=True, convert_to_numpy=True)
-    direct = {"fp32": DirectEncoder(producer.model, "cuda")(ids, 64)}
+    batch = 64 if producer.spec.params_m < 1000 else 8
+    encoded = producer.model.encode([prefix + text for text in texts], batch_size=batch, normalize_embeddings=True,
+                                    convert_to_numpy=True)
+    direct = {"fp32": DirectEncoder(producer.model, "cuda", prefix, producer.spec.input_prefix)(ids, batch) if producer.spec.direct_ids else encoded}
     for precision in half:
         producer.model.to(torch.float16 if precision == "fp16" else torch.bfloat16)
-        direct[precision] = DirectEncoder(producer.model, "cuda")(ids, 64)
+        direct[precision] = (DirectEncoder(producer.model, "cuda", prefix, producer.spec.input_prefix)(ids, batch) if producer.spec.direct_ids else
+                             producer.model.encode([prefix + text for text in texts], batch_size=batch,
+                                                   normalize_embeddings=True, convert_to_numpy=True))
     mask = np.array(same)
     result = {"chunks": len(ids), "ids_survive_decoding": int(mask.sum()),
               "direct_vs_encode_cosine_min_on_those": float(np.sum(encoded[mask] * direct["fp32"][mask], axis=1).min())}
@@ -139,7 +144,9 @@ def main_check():
     parser.add_argument("--models", nargs="+", default=["bge", "mpnet", "mbert"])
     parser.add_argument("--output", type=Path)
     parser.add_argument("--chunks-only", action="store_true", help="Only run the chunk-level comparisons")
+    parser.add_argument("--sample", default="random:200", help="Document sample for --chunks-only")
     options = parser.parse_args()
+    SOURCE[SOURCE.index("--sample") + 1] = options.sample
     if options.chunks_only:
         for model in options.models:
             half = ["fp16", "bf16"] if model == "mbert" else ["fp16"]

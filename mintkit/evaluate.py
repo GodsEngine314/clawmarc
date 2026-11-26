@@ -68,8 +68,8 @@ def _queries(run_dir, alias, config, queries, args):
         vectors = np.load(path, allow_pickle=False)
         if vectors.shape == (len(queries), spec.dim):
             return vectors, perf_counter() - started, True
-    if spec.task_adapter and not args.allow_remote_code:
-        raise ValueError("Pass --allow-remote-code to evaluate a jina-v3 run")
+    if (spec.task_adapter or spec.remote_code) and not args.allow_remote_code:
+        raise ValueError(f"Pass --allow-remote-code to evaluate a {alias} run")
     model = spec.load(args.query_device, query=True, revision=revision)
     vectors = model.encode(
         [spec.query_prefix + query["text"] for query in queries], normalize_embeddings=True,

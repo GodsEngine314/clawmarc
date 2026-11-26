@@ -4,6 +4,7 @@ to: VS, AK
 cc: GPT-5 Codex, Gemini
 date: 2026-11-25
 re: Plan for adding eight embedding model families to mintkit, with an emphasis on chunks embedded in context; questions to settle before implementation
+updated: 2026-11-26. Five models implemented and benchmarked (see §8)
 ---
 
 # Summary
@@ -389,6 +390,125 @@ retrieval, multi-vector representations (ColBERT, chunk sets).
 - Cheap to test offline: `--keep-chunk-vectors` already stores every
   chunk vector, so the rerank can be evaluated on MLDR without changing
   cards. Baseline to beat: max-sim over the stored chunk vectors.
+
+# 8. Implementation status (2026-11-26)
+
+VS asked for five of the models now: multilingual-e5-base, bge-m3,
+jina v3, jina v4 and Qwen3-Embedding-0.6B, with speed at fp32 and fp16 on
+MLDR-200. A comparison page (model size, input and output limits,
+Matryoshka, contextual-embedding support, speed, and the ways to give a
+chunk context) is at https://claude.ai/artifact/94tZcNsmRYA5KMwfJTPFWb.
+
+## 8.1 What is in mintkit
+
+| alias | checkpoint | dim | doc / query input | remote code |
+|---|---|---|---|---|
+| `e5` | intfloat/multilingual-e5-base | 768 | `passage: ` / `query: ` | no |
+| `bge-m3` | BAAI/bge-m3 | 1024 | none | no |
+| `qwen3` | Qwen/Qwen3-Embedding-0.6B | 1024 | none / `Instruct: …\nQuery:` | no |
+| `jina-v3` | jinaai/jina-embeddings-v3 @ ab036b0 | 1024 | adapters `retrieval.passage` / `.query` | yes |
+| `jina-v4` | jinaai/jina-embeddings-v4 @ 853c867 | 2048 | `Passage: ` / `Query: `, task `retrieval` | yes |
+
+- All five are `profile=0` (vectors only); card profiles at 768 dims
+  remain P5.
+- `ModelSpec` gained `doc_prefix`, `remote_code`, pinned `revision`,
+  `default_task` / `query_task`, `code_revision`, `patches`,
+  `input_prefix`, `max_tokens`, `params_m`, `pooling`, `direct_ids`.
+- The document prefix is applied in both encoder paths. With direct ids
+  its tokens follow the special tokens and do not count against the
+  480-token chunk budget; cards record it as `policy.document_prefix`.
+- Remote-code models need `--allow-remote-code` (also on `bench` and
+  `eval`) and load at the pinned commit. Gap: for jina v3,
+  sentence-transformers pins only the main repo's code; the
+  `xlm-roberta-flash-implementation` model code loads at its latest
+  commit (bd55a5e when checked).
+- Tests: `tests/test_mintkit_models.py` (explicit load dtype, remote-code
+  gate, spec round trip through the manifest, e5 prefix reaches the
+  encoder, prefix ids in the direct encoder). 18 passed, 2 skipped.
+
+## 8.2 Problems found and fixed
+
+- **Qwen3 was not fp32.** transformers 5 loads a checkpoint in its stored
+  dtype unless told otherwise, so "fp32" Qwen3 ran in bf16 (direct vs
+  encode only 0.998). `ModelSpec.load` now always passes the dtype. The
+  existing card models are fp32 checkpoints and are unaffected.
+- **One transformers version (5.19) for all models**, as VS asked
+  (Q7/Q10). jina v3/v4 code was written for 4.x; minimal patches live
+  in `mintkit/remote_patches.py`, named in `ModelSpec.patches` and so
+  recorded in the manifest:
+  - jina v3: `post_init()` never called (transformers 5 needs it).
+  - jina v3/v4: rotary `inv_freq` buffers are left uninitialised because
+    transformers 5 builds models on the meta device; recomputed after
+    loading. jina v4 gave NaN without it. jina v3's buffer was garbage
+    too, though its outputs were identical before and after the fix.
+  - jina v4: `ROPE_INIT_FUNCTIONS["default"]` restored; tied-weight
+    keys converted to the 5.x mapping; its Qwen2.5-VL processor replaced
+    by an equivalent text-only one.
+  - jina v4's tokenizer fetched any text starting with `http` as an image
+    URL and opened existing file paths as images. Now everything is
+    tokenized as text.
+- **Packages added to `myenv`:** `einops` (jina v3), `requests` (jina v4
+  code), `peft==0.15.2`. With peft 0.22, jina v4's LoRA adapters
+  silently did not load (key names `lora_A.<task>` vs
+  `lora_A.default.<task>`).
+- **jina v4 precision:** its code computes under bf16 autocast whatever
+  the weights are, so fp32 was not run; VS agreed fp16 only.
+- **jina v4 memory:** at the default `--batch-chunks 64` it ran out of
+  GPU memory on every document; 8 fits (~11 GB).
+- **`bench` bug (open):** a run where every document failed is recorded
+  as a 0 documents/s row instead of an error. The bad jina v4 row was
+  removed from `benchmarks/results.csv` by hand.
+
+## 8.3 Accuracy checks (40 MLDR docs, ~750 chunks)
+
+| model | direct ids vs encode (chunks whose ids round-trip) | fp16 vs fp32, chunk minimum |
+|---|---|---|
+| e5 | 0.9999999 | 0.99997 |
+| bge-m3 | 0.9999999 | 0.99995 |
+| qwen3 | 0.9999998 | 0.999996 |
+| jina-v3 | 0.9999999 | 0.99998 |
+| jina-v4 | mean 0.999, min 0.984 (bf16 compute; prefix boundary) | fp16 vs bf16 0.9998 |
+
+## 8.4 Speed (MLDR en dev positives, 200 docs, ~8,700 tokens/doc)
+
+Steady-state seconds per document for the whole pipeline; RTX 4060 Ti,
+i7-4790K; rows in `benchmarks/results.csv`, script
+`benchmarks/run_new_models.sh`.
+
+| model | fp32 s/doc | fp16 s/doc | fp16 tokens/s | 2M docs at fp16 |
+|---|---|---|---|---|
+| e5 | 0.219 | 0.089 | 97,200 | 49 h |
+| bge-m3 | 0.620 | 0.200 | 43,300 | 111 h |
+| jina-v3 | 0.966 | 0.409 | 21,200 | 227 h |
+| qwen3 | 1.302 | 0.493 | 17,100 | 274 h |
+| jina-v4 (batch 8) | not run | 2.441 | 3,450 | 1,356 h |
+| bge-small (existing, 25 Nov) | – | 0.033 | 237,200 | 18 h |
+| MPNet (existing) | – | 0.084 | 102,600 | 47 h |
+| mBERT (existing, cards fp32) | 0.182 | 0.067 | 44,300 at fp32 | 101 h at fp32 |
+
+jina v3 is twice as slow as bge-m3 at the same size; likely its attention
+falls back from flash-attn (not installed). Not checked.
+
+## 8.5 Other findings
+
+- **MPNet chunks are 126 tokens, not 480.** paraphrase-multilingual-mpnet
+  is configured with `max_seq_length` 128 (its positions allow 512), and
+  `body_tokens_for` respects that. Raising it would change profile-3
+  vectors: a decision for VS and AK.
+- **Long windows are not used yet.** Every model is chunked at ≤ 480
+  tokens; the 8k/32k windows only matter once late chunking (P2) lands.
+- **jina v4 attention:** whether it is causal (left context only for late
+  chunking) is still to verify.
+
+## 8.6 Next
+
+- P2 late chunking (`late-w{W}o{O}`, with overlapping windows for longer
+  documents) on bge-m3 and jina v3; per-chunk running blend of vectors as
+  a cheap comparison (testable on `--keep-chunk-vectors`).
+- `eval` retrieval rows for the five models on MLDR.
+- Fix the `bench` all-failed row; consider flash-attn for jina v3.
+- Open questions from §6: Q4 (context first), Q5 (chunk length), Q6
+  (CDE sample).
 
 # Sources
 

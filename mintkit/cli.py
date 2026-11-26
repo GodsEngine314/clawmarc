@@ -119,6 +119,7 @@ def _parser():
     bench.add_argument("--models", nargs="+", default=["bge", "mbert", "mpnet"])
     bench.add_argument("--device", type=_device)
     bench.add_argument("--precision", choices=("auto", "fp32", "fp16", "bf16"), default="auto")
+    bench.add_argument("--allow-remote-code", action="store_true")
     bench.add_argument("--runs-dir", type=Path, default=Path("runs"))
     bench.add_argument("--repeat", type=_positive, default=3)
     bench.add_argument("--sweep", nargs="+")

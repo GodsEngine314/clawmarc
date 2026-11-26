@@ -62,6 +62,8 @@ def bench(args, mint_parser, mint):
                 "--models", *args.models, "--quiet"]
     for name, value in defaults.items():
         template.extend((f"--{name}", str(value)))
+    if getattr(args, "allow_remote_code", False):
+        template.append("--allow-remote-code")
     for settings in _sweep(args.sweep):
         invocation = template.copy()
         for name, value in settings.items():
