@@ -28,6 +28,7 @@ from libangel_mint import (  # noqa: E402
     Chunk, ChunkPlan, body_tokens_for, embedding_policy_meta, plan_chunks,
     reduce_mean_tokw, vector_to_f16le,
     document_embedding_f16le,
+    embedding_source_text,
     load_embedding_model,
     lookup_embedding_profile,
 )

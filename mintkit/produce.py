@@ -14,6 +14,12 @@ import numpy as np
 from . import _ref
 from .reductions import normalize
 
+# title_source for a dataset title kept on the card but left out of the
+# embedded text (Doc.embed_title=False). Titles from these sources are never
+# embedded, matching the reference's rule for synthetic and filename titles.
+UNEMBEDDED_DATASET_TITLE = "dataset-unembedded"
+UNEMBEDDED_TITLE_SOURCES = {"synthetic", "filename", UNEMBEDDED_DATASET_TITLE}
+
 
 def failure(doc_id, model, stage, exc):
     return {
@@ -155,7 +161,7 @@ class TextCache:
         if not self.limit:
             return prepare(doc)
         if doc.path is None:
-            key = doc.doc_id, hashlib.sha256(doc.text.encode()).digest(), doc.title
+            key = doc.doc_id, hashlib.sha256(doc.text.encode()).digest(), doc.title, doc.embed_title
         else:
             stat = doc.path.stat()
             key = doc.doc_id, doc.path, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
@@ -211,10 +217,17 @@ class Producer:
             )
             prep.artifact_path = name
             return prep
-        return _ref.prepare_card(
+        prep = _ref.prepare_card(
             doc.text.encode("utf-8"), name, self.args, mime="text/plain", content_policy=self.policy,
             dataset_title=doc.title, synthetic_title=f"{self.source_name} {doc.doc_id}",
         )
+        if not doc.embed_title and prep.title_source == "dataset":
+            # The sidecar's title_source records that the card title was not embedded.
+            prep = dataclasses.replace(
+                prep, title_source=UNEMBEDDED_DATASET_TITLE,
+                preimage=_ref.embedding_source_text(prep.segments, prep.full_text, include_title=False),
+            )
+        return prep
 
     def _load(self):
         with self.timing.measure("load"):
@@ -258,7 +271,7 @@ class Producer:
                 raise ValueError("Planned token ids do not match the chunk spans")
             return plan, ids
         previous_limit = min(reduction.options["prev_tokens"], (limit - 1) // 2)
-        title = prep.segments.title if prep.title_source not in {"synthetic", "filename"} else ""
+        title = prep.segments.title if prep.title_source not in UNEMBEDDED_TITLE_SOURCES else ""
         title_ids = tokenizer.encode(title, add_special_tokens=False) if reduction.options["title"] and title else []
         title_ids = title_ids[:(limit - previous_limit - 1) // 2]
         body_window = limit - len(title_ids) - previous_limit

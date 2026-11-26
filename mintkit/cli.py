@@ -13,7 +13,8 @@ from .sources import SOURCES, Source, load_source
 from .sources.base import DEFAULT_SEED
 
 
-SOURCE_ARGUMENTS = {"folder": "PATH", "mldr": "LANG", "beir": "PATH_OR_NAME", "msmarco": "passage"}
+SOURCE_ARGUMENTS = {"folder": "PATH", "mldr": "LANG", "beir": "PATH_OR_NAME", "msmarco": "passage",
+                    "cranfield": "PATH", "oldreuters": "PATH", "newreuters": "PATH"}
 PATH_SETTINGS = {"queries", "qrels", "mldr_root", "runs_dir"}
 MINT_DEFAULTS = {"title": "", "abstract": "", "keywords": "", "classification": "", "sequence": 1}
 BACKENDS = ("mmap", "numpy", "torch", "faiss-flat", "faiss-ivf", "faiss-hnsw")
@@ -52,6 +53,11 @@ def _mint_options(mint):
     mint.add_argument("--mldr-root", type=Path, help="Directory containing the MLDR language directories")
     mint.add_argument("--mldr-revision", help="Hugging Face revision for missing local MLDR files")
     mint.add_argument("--glob", help="Recursive folder glob")
+    mint.add_argument("--embed-title", action=argparse.BooleanOptionalAction, default=None,
+                      help="Cranfield/Reuters: include the title in the embedded text "
+                           "(default: yes for cranfield, no for the Reuters sources)")
+    mint.add_argument("--topic-min-docs", type=_positive, help="Reuters topics split: smallest topic to use as a query")
+    mint.add_argument("--topic-max-docs", type=_positive, help="Reuters topics split: largest topic to use as a query")
     mint.add_argument("--include-hidden", action="store_true")
     mint.add_argument("--queries", type=Path, help="Folder queries.tsv override")
     mint.add_argument("--qrels", type=Path, help="Folder qrels.tsv override")
@@ -161,7 +167,15 @@ def _source_for_mint(args) -> Source:
         raise ValueError("Folder input options apply only to folder sources")
     if kind != "mldr" and any(value is not None for value in mldr.values()):
         raise ValueError("MLDR input options apply only to MLDR sources")
-    options = {key: value for key, value in (folder if kind == "folder" else mldr).items() if value is not None}
+    collection = {"embed_title": args.embed_title}
+    topics = {"topic_min_docs": args.topic_min_docs, "topic_max_docs": args.topic_max_docs}
+    if kind not in {"cranfield", "oldreuters", "newreuters"} and args.embed_title is not None:
+        raise ValueError("--embed-title applies only to the cranfield and Reuters sources")
+    if kind not in {"oldreuters", "newreuters"} and any(value is not None for value in topics.values()):
+        raise ValueError("Topic options apply only to the Reuters sources")
+    chosen = {"folder": folder, "mldr": mldr, "cranfield": collection,
+              "oldreuters": collection | topics, "newreuters": collection | topics}.get(kind, {})
+    options = {key: value for key, value in chosen.items() if value is not None}
     if kind == "folder":
         options["include_hidden"] = args.include_hidden
     if kind == "mldr":
@@ -171,7 +185,8 @@ def _source_for_mint(args) -> Source:
         args.split = None
     elif args.split is None:
         available = source.splits()
-        preferred = {"mldr": "dev", "msmarco": "dev/small", "beir": "test"}.get(kind)
+        preferred = {"mldr": "dev", "msmarco": "dev/small", "beir": "test", "cranfield": "test",
+                     "oldreuters": "topics", "newreuters": "topics"}.get(kind)
         args.split = preferred if preferred in available else next(iter(available), None)
     return source
 

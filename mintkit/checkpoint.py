@@ -34,7 +34,8 @@ def window_identity(docs) -> str:
                 payload = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
             except OSError:
                 payload = None
-        digest.update((json.dumps([doc.doc_id, doc.title, payload], ensure_ascii=False) + "\n").encode())
+        row = [doc.doc_id, doc.title, payload] + ([] if doc.embed_title else ["title-not-embedded"])
+        digest.update((json.dumps(row, ensure_ascii=False) + "\n").encode())
     return digest.hexdigest()
 
 

@@ -16,6 +16,9 @@ The base package supports text-only runs with `--no-embed`. The extras supply em
 | `mldr:LANG` | Stream the full corpus or use `--mode positives` for the split’s positive passages | `train`, `dev` (default), `test`. Reads local files under `data/mldr/mldr-v1.0-LANG/` first and fetches missing files on demand |
 | `beir:PATH_OR_NAME` | Local `corpus.jsonl`. Names resolve under `data/beir/` when no matching path exists | `queries.jsonl` and `qrels/SPLIT.tsv`. Defaults to `test` when present |
 | `msmarco:passage` | Passage corpus provided by `ir_datasets` | `train`, `dev/small` (default), `trec-dl-2019`, `trec-dl-2020` |
+| `cranfield:PATH` | Cranfield 1400 from a directory with `cran.all.1400`, `cran.qry`, `cranqrel`, or from `cran.tar.gz`. The two empty documents are skipped | `test`: 225 queries; grades are `5 - code`, so 4 is a complete answer, and the `-1` rows are dropped |
+| `oldreuters:PATH` | Reuters-21578 from the `reut2-*.sgm` files. IDs are NEWID; title-only `BRIEF` stories are skipped | `topics`: one query per topic label, with relevant documents being those that carry it |
+| `newreuters:PATH` | RCV1 from the daily `YYYYMMDD.zip` archives. IDs are itemids; other files and folders are ignored | `topics`: as above, with descriptions from `topic_codes.txt`; labels on more than 50,000 documents are left out |
 
 ```sh
 python -m mintkit sources mldr:en
@@ -27,6 +30,8 @@ python -m mintkit verify runs/RUN_ID
 ```
 
 Sampling supports `all`, `first:N`, `random:N`, `qrels:Q[+D]`, and `ids:FILE`. The qrels sampler keeps every positive document for the selected queries and adds the requested number of random distractors. It reports an error if the corpus has too few. The ID file uses one ID per line. Use `--split none` for a document-only run.
+
+The Reuters sources keep the headline out of the document text and, by default, out of the embedded text: the card carries it as its title and the sidecar records `title_source: dataset-unembedded`. Topic and other labels go to document metadata only. A query made from a title or a label therefore cannot match a document through a copy of itself. Pass `--embed-title` to embed the headline anyway. Cranfield embeds its titles by default and removes the copy of the title at the start of each abstract. `--topic-min-docs` and `--topic-max-docs` choose which Reuters topics become queries.
 
 Folder queries use two TSV columns, query ID and text. Folder qrels use three TSV columns, query ID, document ID, and integer relevance. The run writes the selected query texts and filters qrels to document IDs in the sample.
 

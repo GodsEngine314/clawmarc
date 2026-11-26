@@ -19,6 +19,9 @@ class Doc:
     path: Path | None = None
     title: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    # False keeps the title on the card but out of the embedded text, for
+    # collections whose titles (or labels) also serve as queries.
+    embed_title: bool = True
 
     def __post_init__(self) -> None:
         if not self.doc_id:

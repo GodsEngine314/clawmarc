@@ -4,15 +4,20 @@ from pathlib import Path
 
 from .base import Doc, Qrels, Query, Source, select
 from .beir import BEIRSource
+from .cranfield import CranfieldSource
 from .folder import FolderSource
 from .mldr import MLDRSource
 from .msmarco import MSMarcoSource
+from .reuters import NewReutersSource, OldReutersSource
 
 SOURCES: dict[str, type[Source]] = {
     "folder": FolderSource,
     "mldr": MLDRSource,
     "beir": BEIRSource,
     "msmarco": MSMarcoSource,
+    "cranfield": CranfieldSource,
+    "oldreuters": OldReutersSource,
+    "newreuters": NewReutersSource,
 }
 
 
