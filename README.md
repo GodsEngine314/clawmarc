@@ -52,12 +52,13 @@ bundles are tarball snapshots of it (recipe below), never a staging copy.
 - `src/run_ir_experiments.py`, `src/run_cranfield_experiment.py` and their
   result files `cranfield_experiment_results.json`,
   `newreuters5000_results.json` — the collection experiments in the paper
-  (seed 20260910); `Blackboard/pilot_run_20260907_mbert_fulltext.json` and
-  `Blackboard/model_compare_20260908.json` — the demonstration and model
+  (seed 20260910); `Blackboard/archive/pilot_run_20260907_mbert_fulltext.json` and
+  `Blackboard/archive/model_compare_20260908.json` — the demonstration and model
   comparison (seed 20260907). `src/transport_probe/` — card-only Linux probe.
 - `bench/legacy/test_mint_and_ir.py` — Gemini's first pilot pass (2026-09-07), kept as it
-  was written; its results are superseded (see `Blackboard/pilot_run_20260907.md`).
-- `Blackboard/` — Lear exchange record, CFP record, session handoffs.
+  was written; its results are superseded (see `Blackboard/archive/pilot_run_20260907.md`).
+- `Blackboard/` — three summary notes (AK's September work, the pre-mintkit
+  sessions, mintkit); every original note and data file is in `Blackboard/archive/`.
 - `Attic/` — ISE-era submission notes and handoffs (historical).
 - `project.yaml` — canonical metadata and change log.
 - `provenance/` — machine-readable provenance summary.

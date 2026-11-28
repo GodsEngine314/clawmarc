@@ -1,4 +1,4 @@
-"""Regressions for the mintkit review fixes of 2026-11-28 (see Blackboard/CLAUDE_mintkit_review_fixes_20261128.md)."""
+"""Regressions for the mintkit review fixes of 2026-11-28 (see Blackboard/archive/CLAUDE_mintkit_review_fixes_20261128.md)."""
 
 import re
 import time
