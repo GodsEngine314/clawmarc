@@ -6,9 +6,11 @@ import io
 import json
 import mmap
 import struct
+from collections.abc import Iterator
 from contextlib import ExitStack
 from itertools import zip_longest
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Self, TextIO
 
 import numpy as np
 import zstandard
@@ -17,26 +19,76 @@ from cryptography.exceptions import InvalidSignature
 from . import _ref
 from .sources._io import sha256_file
 
+if TYPE_CHECKING:
+    from _csv import Writer
+
 INDEX_COLUMNS = ("ordinal", "doc_id", "card_id", "object_sha256", "tokens", "chunks")
 PROFILE_DIMS = {pid: dim for pid, dim, _ in _ref.EMBEDDING_PROFILES.values()}
 
 
-def _tsv_writer(stream):
+def _tsv_writer(stream: TextIO) -> "Writer":
+    """Create a tab-separated CSV writer with Unix line endings.
+
+    Args:
+        stream: A text stream opened with ``newline=""``.
+
+    Returns:
+        A ``csv.writer`` on the stream.
+    """
     return csv.writer(stream, delimiter="\t", lineterminator="\n")
 
 
-def _json_line(value: dict) -> str:
+def _json_line(value: dict[str, Any]) -> str:
+    """Serialise a sidecar record as one line of JSON.
+
+    Args:
+        value: The record.
+
+    Returns:
+        Compact, key-sorted JSON (non-ASCII kept as is) followed by a newline.
+    """
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
 
 
 def _card_path(directory: Path, ordinal: int) -> Path:
+    """Return where a card lives in the ``files`` layout.
+
+    Args:
+        directory: The output's card directory.
+        ordinal: The card's zero-based ordinal.
+
+    Returns:
+        ``directory/<ordinal:012d>.cxcc``; its sidecar is the same path with
+        ``.cxcc.json``.
+    """
     return directory / f"{ordinal:012d}.cxcc"
 
 
 class CardWriter:
-    """Append cards in input order and publish checksums when closed."""
+    """Append cards in input order and publish checksums when closed.
+
+    Two layouts are supported:
+
+    * ``shards``: cards are concatenated into ``shard-NNNNN.cxcc`` files of
+      at most ``shard_size`` cards, each with a ``.index.tsv`` (one row per
+      card) and a zstd-compressed ``.meta.jsonl.zst`` of JSON sidecars.
+    * ``files``: one ``<ordinal>.cxcc`` file and ``.cxcc.json`` sidecar per
+      card, plus a single ``index.tsv``.
+
+    ``SHA256SUMS`` lists every file of the output with its digest.
+    """
 
     def __init__(self, directory: Path, *, layout: str = "shards", shard_size: int = 100_000) -> None:
+        """Configure the writer; files are created in ``__enter__``.
+
+        Args:
+            directory: The output directory to create; it must not exist yet.
+            layout: ``shards`` or ``files``.
+            shard_size: The maximum number of cards per shard.
+
+        Raises:
+            ValueError: For an unknown layout or a shard size below 1.
+        """
         if layout not in {"shards", "files"} or shard_size < 1:
             raise ValueError("A card store needs layout shards or files, and a positive shard size")
         self.directory = directory
@@ -47,7 +99,12 @@ class CardWriter:
         self.stack = ExitStack()
         self.shard: ExitStack | None = None
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
+        """Create the directory, ``SHA256SUMS`` and, for the files layout, ``index.tsv``.
+
+        Returns:
+            This writer.
+        """
         self.directory.mkdir(parents=True)
         try:
             self.sums = self.stack.enter_context((self.directory / "SHA256SUMS").open("w", encoding="utf-8"))
@@ -62,6 +119,7 @@ class CardWriter:
         return self
 
     def _open_shard(self) -> None:
+        """Finish the current shard (if any) and open the card, index and sidecar files of the next."""
         self._close_shard()
         base = f"shard-{len(self.shards):05d}"
         self.cards_path = self.directory / f"{base}.cxcc"
@@ -78,9 +136,20 @@ class CardWriter:
         self.shard_start = self.count
 
     def _record_digest(self, path: Path, digest: str) -> None:
+        """Add a ``<digest>  <file name>`` line to ``SHA256SUMS``.
+
+        Args:
+            path: The file (only its name is written).
+            digest: Its hex SHA-256.
+        """
         self.sums.write(f"{digest}  {path.name}\n")
 
     def _close_shard(self) -> None:
+        """Close the open shard, record its three checksums and add it to :attr:`shards`.
+
+        Each shard entry holds the card, index and sidecar file names, the
+        card file's SHA-256 and its card count. Does nothing if no shard is open.
+        """
         if self.shard is None:
             return
         stack, self.shard = self.shard, None
@@ -94,7 +163,19 @@ class CardWriter:
             "sha256": digest, "cards": self.count - self.shard_start,
         })
 
-    def append(self, doc_id: str, card: bytes, meta: dict) -> None:
+    def append(self, doc_id: str, card: bytes, meta: dict[str, Any]) -> None:
+        """Write one card, its sidecar and its index row.
+
+        Args:
+            doc_id: The source document id.
+            card: The packed, signed card (exactly ``CARD_BYTES`` long).
+            meta: The card's sidecar metadata from the reference
+                ``pack_and_sign``; its ``cxcc.card_id``, ``artifact.sha256``
+                and ``policy.chunking`` token and chunk counts go into the index row.
+
+        Raises:
+            ValueError: If the card has the wrong size.
+        """
         if len(card) != _ref.CARD_BYTES:
             raise ValueError(f"Expected a {_ref.CARD_BYTES}-byte card")
         sidecar = _json_line(meta).encode("utf-8")
@@ -118,7 +199,16 @@ class CardWriter:
         self.index.writerow(row)
         self.count += 1
 
-    def __exit__(self, exc_type, exc, traceback) -> None:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: object,
+    ) -> None:
+        """Close all files; on success also finish the last shard or record the ``index.tsv`` checksum.
+
+        Args:
+            exc_type: The exception type raised in the ``with`` block, if any.
+            exc: The exception, if any.
+            traceback: Its traceback, if any.
+        """
         try:
             if self.layout == "files":
                 self.stack.close()
@@ -135,15 +225,31 @@ class CardWriter:
 
 
 class ShardReader:
-    """Memory-map a shard and return cards by zero-based local ordinal."""
+    """Memory-map a shard and return cards by zero-based local ordinal.
+
+    Use it as a context manager; iterating yields every card in order.
+    """
 
     def __init__(self, path: Path) -> None:
+        """Remember the shard path; the file is mapped in ``__enter__``.
+
+        Args:
+            path: The ``.cxcc`` shard file.
+        """
         self.path = Path(path)
         self.mapping: mmap.mmap | None = None
         self.opened = False
         self.count = 0
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
+        """Memory-map the shard read-only (an empty shard is not mapped).
+
+        Returns:
+            This reader.
+
+        Raises:
+            ValueError: If the file size is not a multiple of ``CARD_BYTES``.
+        """
         with self.path.open("rb") as stream:
             size = stream.seek(0, io.SEEK_END)
             if size % _ref.CARD_BYTES:
@@ -154,16 +260,32 @@ class ShardReader:
         self.opened = True
         return self
 
-    def __exit__(self, exc_type, exc, traceback) -> None:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: object,
+    ) -> None:
+        """Unmap the shard."""
         if self.mapping is not None:
             self.mapping.close()
             self.mapping = None
         self.opened = False
 
     def __len__(self) -> int:
+        """Return the number of cards in the shard."""
         return self.count
 
     def card(self, ordinal: int) -> bytes:
+        """Read one card.
+
+        Args:
+            ordinal: The card's zero-based position within this shard.
+
+        Returns:
+            The card's ``CARD_BYTES`` bytes.
+
+        Raises:
+            ValueError: If the reader is not open.
+            IndexError: If the ordinal is out of range.
+        """
         if not self.opened:
             raise ValueError("ShardReader must be open")
         if not 0 <= ordinal < self.count:
@@ -173,14 +295,40 @@ class ShardReader:
         return self.mapping[start:start + _ref.CARD_BYTES]
 
     def vector(self, ordinal: int) -> np.ndarray:
+        """Read one card's embedded vector.
+
+        Args:
+            ordinal: The card's zero-based position within this shard.
+
+        Returns:
+            The little-endian float16 vector (a read-only view; empty if the
+            card has no embedding profile).
+        """
         return np.frombuffer(_vector_bytes(self.card(ordinal)), dtype="<f2")
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[bytes]:
+        """Yield the bytes of every card in order."""
         for ordinal in range(self.count):
             yield self.card(ordinal)
 
 
 def _vector_bytes(card: bytes) -> bytes:
+    """Extract the embedded vector from a card.
+
+    The vector occupies the start of the arena, right after the header; the
+    arena split at offset 0x008 gives its length in bytes and the embedding
+    profile id is at 0x304.
+
+    Args:
+        card: The raw card.
+
+    Returns:
+        The vector bytes (float16 little-endian), or ``b""`` if the profile is
+        0 (whose arena may hold other payloads, such as image previews).
+
+    Raises:
+        ValueError: If the arena split exceeds the arena size.
+    """
     split = struct.unpack_from("<H", card, 0x008)[0]
     profile = struct.unpack_from("<H", card, 0x304)[0]
     if split > _ref.ARENA_BYTES:
@@ -189,7 +337,26 @@ def _vector_bytes(card: bytes) -> bytes:
     return card[_ref.HEADER_BYTES:_ref.HEADER_BYTES + split] if profile else b""
 
 
-def _verify_card(card: bytes, row: dict, meta: dict, ordinal: int, profile_id: int) -> None:
+def _verify_card(card: bytes, row: dict[str, str], meta: dict[str, Any], ordinal: int, profile_id: int) -> None:
+    """Check one card against its index row and sidecar.
+
+    Checks: card size and layout version, arena split, signature (through
+    the reference ``unpack_basic``), ordinal, card id and object digest
+    agreement between card, index row and sidecar, that the embedding flag
+    matches the presence of a payload, the payload's SHA-256 at 0x330, that
+    card and sidecar agree on the embedding profile and, for embedded
+    cards, the expected profile, its dimension and a unit vector norm.
+
+    Args:
+        card: The raw card.
+        row: The card's index row (``ordinal``, ``card_id``, ``object_sha256``, ...).
+        meta: The card's sidecar metadata.
+        ordinal: The expected ordinal, used in checks and error messages.
+        profile_id: The embedding profile recorded for the output.
+
+    Raises:
+        ValueError: On the first failed check.
+    """
     layout = (_ref.LAYOUT_MAJOR, _ref.LAYOUT_MINOR)
     if len(card) != _ref.CARD_BYTES or struct.unpack_from("<HH", card, 4) != layout:
         raise ValueError(f"Invalid card size or layout at ordinal {ordinal}")
@@ -227,6 +394,20 @@ def _verify_card(card: bytes, row: dict, meta: dict, ordinal: int, profile_id: i
 
 
 def _verify_checksums(directory: Path, expected: set[str], card_digests: dict[str, str] | None = None) -> None:
+    """Check an output's ``SHA256SUMS``.
+
+    Every listed file must be one of ``expected`` (listed once), its digest
+    must match the file on disk and, for card shards, the digest recorded in
+    the manifest; every expected file must be listed.
+
+    Args:
+        directory: The output directory.
+        expected: The file names that must be listed. Consumed (emptied).
+        card_digests: Manifest digests of the shard files, keyed by file name.
+
+    Raises:
+        ValueError: For an unexpected, duplicate or missing entry, or a digest mismatch.
+    """
     with (directory / "SHA256SUMS").open(encoding="utf-8") as stream:
         for line in stream:
             digest, separator, name = line.rstrip("\n").partition("  ")
@@ -241,7 +422,23 @@ def _verify_checksums(directory: Path, expected: set[str], card_digests: dict[st
         raise ValueError(f"Missing SHA256SUMS entries in {directory}: {len(expected)}")
 
 
-def verify_output(directory: Path, output: dict) -> int:
+def verify_output(directory: Path, output: dict[str, Any]) -> int:
+    """Verify every card and file of one card output.
+
+    Checks ``SHA256SUMS``, that card, index and sidecar counts agree with
+    each other and the manifest, and every card with :func:`_verify_card`.
+
+    Args:
+        directory: The output's card directory.
+        output: The output's manifest entry (``layout``, ``cards``,
+            ``profile`` and, for shards, the ``shards`` list).
+
+    Returns:
+        The number of cards verified.
+
+    Raises:
+        ValueError: On the first failed check, or for an unknown layout.
+    """
     expected_count = output["cards"]
     profile = output["profile"]
     if output["layout"] == "shards":

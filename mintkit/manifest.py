@@ -10,6 +10,7 @@ import re
 import secrets
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import psutil
 
@@ -18,15 +19,36 @@ from .sources._io import sha256_file
 
 
 def utc_now() -> dt.datetime:
+    """Return the current time.
+
+    Returns:
+        A timezone-aware UTC datetime.
+    """
     return dt.datetime.now(dt.UTC)
 
 
 def make_run_id(started: dt.datetime, host_label: str) -> str:
+    """Build a run id (also the run's directory name).
+
+    Args:
+        started: The run's start time (UTC).
+        host_label: The host label; it is lower-cased and reduced to a slug
+            of at most 48 ``[a-z0-9-]`` characters (``host`` if nothing is left).
+
+    Returns:
+        ``<YYYYmmddTHHMMSSZ>-<slug>-<4 random hex digits>``.
+    """
     slug = re.sub(r"[^a-z0-9]+", "-", host_label.lower()).strip("-")[:48] or "host"
     return f"{started:%Y%m%dT%H%M%SZ}-{slug}-{secrets.token_hex(2)}"
 
 
 def _cpu_name() -> str:
+    """Find the CPU model name, best effort.
+
+    Returns:
+        The ``model name`` from ``/proc/cpuinfo`` on Linux, the brand string
+        from ``sysctl`` on macOS, or ``platform.processor()``/``machine()``.
+    """
     try:
         with Path("/proc/cpuinfo").open(encoding="utf-8") as stream:
             for line in stream:
@@ -42,7 +64,18 @@ def _cpu_name() -> str:
     return platform.processor() or platform.machine()
 
 
-def machine_info(device: str, label: str | None) -> dict:
+def machine_info(device: str, label: str | None) -> dict[str, Any]:
+    """Describe the host for the run manifest.
+
+    Args:
+        device: The embedding device; for CUDA devices the GPUs are listed
+            with ``nvidia-smi`` (an empty list if it is unavailable).
+        label: The ``--host-label``; None uses ``"<device> / <cpu>"``.
+
+    Returns:
+        ``host_label``, ``gpus`` (name, VRAM in MiB, driver), ``os``,
+        ``cpu``, ``cores_physical``, ``cores_logical``, ``ram_bytes`` and ``device``.
+    """
     cpu = _cpu_name()
     gpus = []
     if device.startswith("cuda"):
@@ -67,7 +100,20 @@ def machine_info(device: str, label: str | None) -> dict:
     }
 
 
-def software_info() -> dict:
+def software_info() -> dict[str, Any]:
+    """Describe the software that produced a run.
+
+    The resume check compares several of these fields, so a run can only be
+    resumed by the same code and runtime.
+
+    Returns:
+        ``python``, the versions of installed key packages (numpy,
+        cryptography, zstandard, torch, sentence-transformers, transformers,
+        huggingface-hub, ir-datasets), ``git_commit`` and ``git_dirty`` of the
+        reference directory's repository (if it is one), ``reference_sha256``
+        of the reference implementation files and ``mintkit_sha256`` of every
+        mintkit source file.
+    """
     software = {"python": platform.python_version()}
     for package in ("numpy", "cryptography", "zstandard", "torch", "sentence-transformers",
                     "transformers", "huggingface-hub", "ir-datasets"):
@@ -99,13 +145,30 @@ def software_info() -> dict:
     return software
 
 
-def write_manifest(run_dir: Path, manifest: dict) -> None:
+def write_manifest(run_dir: Path, manifest: dict[str, Any]) -> None:
+    """Write ``manifest.json`` atomically (via a temporary file and rename).
+
+    Args:
+        run_dir: The run directory.
+        manifest: The manifest; written as indented, key-sorted JSON.
+    """
     temporary = run_dir / "manifest.json.tmp"
     temporary.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     temporary.replace(run_dir / "manifest.json")
 
 
-def append_run_index(run_dir: Path, manifest: dict) -> None:
+def append_run_index(run_dir: Path, manifest: dict[str, Any]) -> None:
+    """Add or replace this run's row in the runs directory's ``INDEX.tsv``.
+
+    The index is rewritten under an exclusive lock on ``.index.lock`` and
+    replaced atomically, so concurrent runs sharing a runs directory do not
+    lose each other's rows. Any earlier row with the same run id is dropped.
+
+    Args:
+        run_dir: The run directory; the index lives in its parent.
+        manifest: The run manifest, providing the run id, start time, host
+            label, source spec, model aliases, total card count and status.
+    """
     directory = run_dir.parent
     index = directory / "INDEX.tsv"
     fields = ("run_id", "started_utc", "host_label", "source", "models", "cards", "status")

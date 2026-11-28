@@ -3,13 +3,36 @@
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 
+from ..sources.base import Qrels
 from .backends import topk
 
 
-def ir_metrics(rankings, query_ids, qrels, doc_ids):
+def ir_metrics(
+    rankings: Sequence[Sequence[int] | np.ndarray] | np.ndarray, query_ids: Sequence[str], qrels: Qrels, doc_ids: Sequence[str],
+) -> dict[str, float | int]:
+    """Score rankings against relevance judgments.
+
+    Only positive judgments on documents present in the collection count;
+    queries without any are skipped. nDCG uses the graded relevance as gain;
+    recall is the share of a query's relevant documents retrieved.
+
+    Args:
+        rankings: For each query, the ranked document ordinals (at least 100
+            for a meaningful R@100). Out-of-range ordinals count as non-relevant.
+        query_ids: The query id of each ranking.
+        qrels: The judgments.
+        doc_ids: The document id of each ordinal.
+
+    Returns:
+        The means of ``MRR@10``, ``nDCG@10``, ``R@10`` and ``R@100`` over the
+        scored queries, plus their count as ``queries`` (only ``queries: 0``
+        if none could be scored).
+    """
     available = set(doc_ids)
     values = []
     for ranked, qid in zip(rankings, query_ids, strict=True):
@@ -29,14 +52,52 @@ def ir_metrics(rankings, query_ids, qrels, doc_ids):
     return dict(zip(labels, map(float, np.mean(values, axis=0)), strict=True)) | {"queries": len(values)} if values else {"queries": 0}
 
 
-def rescore(queries, matrix, candidates):
+def rescore(queries: np.ndarray, matrix: Any, candidates: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Re-score candidates against the working matrix and re-rank them.
+
+    This makes every backend's final scores come from the same float16
+    vectors, so rankings can be compared exactly.
+
+    Args:
+        queries: Query vectors, shape ``(queries, dim)``.
+        matrix: The working document matrix.
+        candidates: Candidate ordinals per query, shape ``(queries, n)``.
+
+    Returns:
+        ``(scores, ordinals)`` of shape ``(queries, n)``, ranked by :func:`topk`.
+    """
     result = np.empty(candidates.shape, dtype=np.float32)
     for index, ids in enumerate(candidates):
         result[index] = np.asarray(matrix[ids], dtype=np.float32) @ queries[index]
     return topk(result, candidates, candidates.shape[1])
 
 
-def agreement(reference, actual, qids, k, *, exact, raw_reference=None, raw_actual=None):
+def agreement(
+    reference: tuple[np.ndarray, np.ndarray], actual: tuple[np.ndarray, np.ndarray], qids: Sequence[str],
+    k: int, *, exact: bool, raw_reference: tuple[np.ndarray, np.ndarray] | None = None,
+    raw_actual: tuple[np.ndarray, np.ndarray] | None = None,
+) -> dict[str, Any]:
+    """Compare a backend's top-k ranking with the reference backend's.
+
+    Args:
+        reference: The reference ``(scores, ordinals)``.
+        actual: This backend's ``(scores, ordinals)``.
+        qids: The query ids, in row order.
+        k: The cutoff to compare at.
+        exact: Whether this backend is exact; exact backends must agree
+            rank for rank.
+        raw_reference: The reference's scores before rescoring (exact only).
+        raw_actual: This backend's scores before rescoring (exact only).
+
+    Returns:
+        For exact backends: ``identical_fraction`` of queries with identical
+        rankings, ``max_abs_score_delta`` between raw scores of shared
+        candidates, the ``first_rank`` at which any query disagrees, and the
+        first ``disagreements`` per query. For approximate backends: mean
+        ``recall_at_k`` of the reference's top-k, and the mean Spearman rank
+        correlation of the shared results (``spearman_shared``, None if no
+        query shares two or more).
+    """
     ref_scores, ref_ids = reference[0][:, :k], reference[1][:, :k]
     scores, ids = actual[0][:, :k], actual[1][:, :k]
     if exact:
@@ -73,7 +134,22 @@ def agreement(reference, actual, qids, k, *, exact, raw_reference=None, raw_actu
     return {"recall_at_k": float(np.mean(recalls)), "spearman_shared": float(np.mean(correlations)) if correlations else None}
 
 
-def lexical_rankings(documents, queries, k):
+def lexical_rankings(documents: Sequence[str], queries: Sequence[str], k: int) -> dict[str, list[np.ndarray]]:
+    """Rank documents for each query with BM25 and cosine TF-IDF baselines.
+
+    Text is case-folded and split into Unicode letter/digit runs. BM25 uses
+    k1=1.2 and b=0.75; TF-IDF uses log-scaled term frequency, smoothed IDF
+    and cosine normalisation of the document vectors.
+
+    Args:
+        documents: The document texts, indexed by ordinal.
+        queries: The query texts.
+        k: The number of results per query.
+
+    Returns:
+        ``{"bm25": [...], "tfidf": [...]}``, each a list with one array of
+        the top-k document ordinals per query.
+    """
     tokens = re.compile(r"[^\W_]+", re.UNICODE)
     postings = defaultdict(list)
     lengths = np.empty(len(documents), dtype=np.int64)

@@ -1,11 +1,14 @@
 """Execute fixed mint presets and record measured runs."""
 
+import argparse
 import csv
 import itertools
 import json
 import statistics
 import sys
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -15,9 +18,24 @@ BENCH_FIELDS = ("schema", "preset", "model", "device", "host", "cpu", "gpus", "p
                 "tokens_per_s_median", "latency_p99_s_median", "bottleneck")
 SWEEP_FIELDS = {"batch_chunks", "prep_workers", "sign_workers", "sort_window", "max_inflight", "torch_threads",
                 "prep_procs", "sign_procs"}
+ZERO_SWEEP_FIELDS = {"prep_procs", "sign_procs"}
 
 
-def append_rows(path, fields, rows):
+def append_rows(path: Path, fields: tuple[str, ...], rows: Iterable[Mapping[str, Any]]) -> None:
+    """Append rows to a CSV file shared by several runs, under an exclusive lock.
+
+    A new (or empty) file gets the header first. An existing file must have
+    exactly ``fields`` as its header, so rows from incompatible schema
+    versions are never mixed. Parent directories are created as needed.
+
+    Args:
+        path: The CSV file to append to.
+        fields: The column names, in order.
+        rows: One mapping per row, keyed by the names in ``fields``.
+
+    Raises:
+        ValueError: If the file already has a different header.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+", encoding="utf-8", newline="") as stream:
         if sys.platform != "win32":
@@ -35,7 +53,27 @@ def append_rows(path, fields, rows):
         writer.writerows(rows)
 
 
-def _sweep(specs):
+def _sweep(specs: Iterable[str] | None) -> Iterator[dict[str, int]]:
+    """Expand ``--sweep`` specs into every combination of their values.
+
+    For example ``["batch_chunks=32,64", "prep_workers=2,4"]`` yields four
+    dicts, from ``{"batch_chunks": 32, "prep_workers": 2}`` to
+    ``{"batch_chunks": 64, "prep_workers": 4}``. With no specs, a single
+    empty dict is yielded (one run with the preset's settings).
+
+    Args:
+        specs: ``NAME=A,B,...`` strings; NAME is one of :data:`SWEEP_FIELDS`
+            (dashes are accepted for underscores) and the values are positive
+            integers, or non-negative for :data:`ZERO_SWEEP_FIELDS` (0
+            worker processes is the in-process baseline).
+
+    Yields:
+        One ``{setting name: value}`` dict per point of the cartesian product.
+
+    Raises:
+        ValueError: For an unknown or repeated name, a missing ``=`` or a
+            value below the field's minimum.
+    """
     settings = {}
     for spec in specs or ():
         name, separator, raw = spec.partition("=")
@@ -43,14 +81,42 @@ def _sweep(specs):
         if not separator or name not in SWEEP_FIELDS or name in settings:
             raise ValueError(f"Invalid benchmark sweep {spec!r}")
         values = [int(value) for value in raw.split(",")]
-        if any(value < 1 for value in values):
-            raise ValueError(f"Benchmark sweep values must be positive in {spec!r}")
+        floor = 0 if name in ZERO_SWEEP_FIELDS else 1  # 0 worker processes is the in-process baseline
+        if any(value < floor for value in values):
+            raise ValueError(f"Benchmark sweep values must be at least {floor} in {spec!r}")
         settings[name] = values
     for combination in itertools.product(*settings.values()):
         yield dict(zip(settings, combination, strict=True))
 
 
-def bench(args, mint_parser, mint):
+def bench(
+    args: argparse.Namespace,
+    mint_parser: argparse.ArgumentParser,
+    mint: Callable[[argparse.Namespace, list[str]], Path],
+) -> None:
+    """Run a benchmark preset and append one summary row per model and sweep point.
+
+    The preset (from ``bench_presets.yaml``) supplies a source and mint
+    options. For every sweep point, mint is invoked ``args.repeat + 1``
+    times; the first run is a warm-up and is discarded. From the remaining
+    runs' ``timing.json`` and ``manifest.json`` each model gets a row with the
+    median, minimum and maximum documents per second, median tokens per
+    second, median p99 latency and the most common bottleneck stage.
+
+    Args:
+        args: Parsed ``bench`` arguments: ``preset``, ``folder`` (for presets
+            without a source), ``runs_dir``, ``device``, ``precision``,
+            ``models``, ``allow_remote_code``, ``sweep``, ``repeat`` and
+            ``output`` (the CSV to append to).
+        mint_parser: The top-level parser, used to parse each generated
+            ``mint ...`` command line.
+        mint: The function that performs one mint and returns its run
+            directory (``cli._mint``).
+
+    Raises:
+        ValueError: For an unknown preset, a preset that needs ``--folder``
+            without one, or an invalid sweep.
+    """
     presets = yaml.safe_load(Path(__file__).with_name("bench_presets.yaml").read_text(encoding="utf-8"))
     if args.preset not in presets:
         raise ValueError(f"Unknown benchmark preset {args.preset!r}")
@@ -95,7 +161,17 @@ def bench(args, mint_parser, mint):
         append_rows(args.output, BENCH_FIELDS, rows)
 
 
-def report(path):
+def report(path: Path) -> None:
+    """Print a compact, tab-separated summary of a runs index or benchmark CSV.
+
+    Only the columns among ``run_id``, ``preset``, ``model``, ``device``,
+    ``host``, ``source``, ``cards``, ``status``, ``cards_per_s_median`` and
+    ``bottleneck`` that the file actually has are printed.
+
+    Args:
+        path: A runs directory (its ``INDEX.tsv`` is read), a ``.tsv`` index
+            or a benchmark ``.csv``.
+    """
     if path.is_dir():
         path = path / "INDEX.tsv"
     with path.open(encoding="utf-8", newline="") as stream:

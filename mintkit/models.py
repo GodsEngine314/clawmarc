@@ -1,12 +1,30 @@
 """Known embedding recipes and their card eligibility."""
 
-from dataclasses import dataclass
-from pathlib import Path
+from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 
 @dataclass(frozen=True)
 class ModelSpec:
+    """A registered embedding model: identity, dimensions, prefixes, context length and loading options.
+
+    Attributes:
+        alias: The short name used on the command line and in output paths (``bge``).
+        name: The Hugging Face model id, or a local snapshot directory.
+        dim: The native embedding width.
+        profile: The ClawMARc embedding profile id; 0 means the model has no
+            registered card format, so only full-width vectors are written.
+        query_prefix: Text prepended to queries at evaluation time.
+        mrl: Whether the model was trained with Matryoshka representation
+            learning (truncated vectors stay meaningful).
+    """
     alias: str
     name: str
     dim: int
@@ -28,7 +46,25 @@ class ModelSpec:
     pooling: str = "mean"
     direct_ids: bool = True  # planned token ids can be fed to the model's modules directly
 
-    def load(self, device: str, *, query: bool = False, revision: str | None = None, precision: str = "fp32"):
+    def load(
+        self, device: str, *, query: bool = False, revision: str | None = None, precision: str = "fp32",
+    ) -> SentenceTransformer:
+        """Load the model with sentence-transformers.
+
+        Remote-code models get ``trust_remote_code`` (with the pinned code
+        revision) and their task adapter. Compatibility patches listed in
+        :attr:`patches` are applied before loading and their after-load fixes
+        afterwards. The weights are cast to ``precision`` explicitly.
+
+        Args:
+            device: The torch device to load onto (``cpu``, ``cuda:0``, ``mps``, ...).
+            query: Select the query task adapter instead of the document one.
+            revision: A model commit overriding the pinned :attr:`revision`.
+            precision: ``fp32``, ``fp16`` or ``bf16``.
+
+        Returns:
+            The loaded SentenceTransformer, in eval mode on ``device``.
+        """
         import torch
         from sentence_transformers import SentenceTransformer
 
@@ -42,25 +78,43 @@ class ModelSpec:
             task = self.query_task if query else self.default_task
             if task:
                 model_kwargs["default_task"] = task
+        # Patches import the remote classes by revision, so they must see the --model-revision override too.
+        effective = replace(self, revision=revision or self.revision)
         if self.patches:
             from .remote_patches import apply
 
-            apply(self)
-        model = SentenceTransformer(self.name, device=device, revision=revision or self.revision,
+            apply(effective)
+        model = SentenceTransformer(self.name, device=device, revision=effective.revision,
                                     model_kwargs=model_kwargs, **kwargs)
         if self.patches:
             from .remote_patches import after_load
 
-            after_load(self, model)
+            after_load(effective, model)
         model.to(PRECISIONS[precision](torch))
         return model
 
 
-PRECISIONS = {"fp32": lambda torch: torch.float32, "fp16": lambda torch: torch.float16, "bf16": lambda torch: torch.bfloat16}
+# Precision name -> function from the torch module to the matching dtype (torch is imported lazily).
+PRECISIONS: dict[str, Callable[[Any], Any]] = {
+    "fp32": lambda torch: torch.float32, "fp16": lambda torch: torch.float16, "bf16": lambda torch: torch.bfloat16,
+}
 
 
 def resolve_precision(requested: str, device: str, spec: ModelSpec) -> str:
-    """Pick the encoder precision: fp16 only on accelerators and for models checked against fp32."""
+    """Choose the encoder precision for one model.
+
+    Args:
+        requested: The ``--precision`` value: ``auto``, ``fp32``, ``fp16`` or ``bf16``.
+        device: The embedding device.
+        spec: The model; ``auto`` picks fp16 only on CUDA and only for models
+            marked :attr:`ModelSpec.half_safe`.
+
+    Returns:
+        The concrete precision name.
+
+    Raises:
+        ValueError: If fp16 is requested on the CPU.
+    """
     if requested == "auto":
         return "fp16" if device.startswith("cuda") and spec.half_safe else "fp32"
     if requested == "fp16" and device == "cpu":
@@ -69,6 +123,12 @@ def resolve_precision(requested: str, device: str, spec: ModelSpec) -> str:
 
 
 def default_device() -> str:
+    """Pick the best available torch device.
+
+    Returns:
+        ``cuda`` if available, else ``mps``, else ``cpu`` (also when torch is
+        not installed).
+    """
     try:
         import torch
     except ImportError:
@@ -105,6 +165,28 @@ MODELS = {
 
 
 def resolve_models(names: list[str], *, allow_remote_code: bool, revision: str | None) -> dict[str, ModelSpec]:
+    """Resolve ``--models`` entries to registered model specs.
+
+    Each name may be an alias from :data:`MODELS`, a registered Hugging Face
+    model id, or a local snapshot directory whose name matches a registered
+    model (the spec is then copied with ``name`` set to the resolved directory).
+
+    Remote-code models are only allowed with ``allow_remote_code`` and when
+    the code is pinned: by the spec's own revision, by a full 40-hex-digit
+    ``revision``, or by loading from a local directory.
+
+    Args:
+        names: The requested models.
+        allow_remote_code: Whether ``--allow-remote-code`` was given.
+        revision: The ``--model-revision`` override, if any.
+
+    Returns:
+        ``{alias: spec}`` in request order.
+
+    Raises:
+        ValueError: For an unknown model, refused remote code or a model
+            requested twice.
+    """
     selected = {}
     for name in names:
         if name in MODELS:

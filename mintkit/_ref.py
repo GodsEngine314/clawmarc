@@ -25,7 +25,7 @@ from libangel_catalog import (  # noqa: E402
 )
 from libangel_mint import (  # noqa: E402
     EMBEDDING_PROFILES, DEFAULT_EMBEDDING_MODEL, PREIMAGE_RECIPE_V2,
-    Chunk, ChunkPlan, body_tokens_for, embedding_policy_meta, plan_chunks,
+    Chunk, ChunkPlan, body_tokens_for, clean_embedding_text, embedding_policy_meta, plan_chunks,
     reduce_mean_tokw, vector_to_f16le,
     document_embedding_f16le,
     embedding_source_text,
