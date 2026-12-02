@@ -1,0 +1,4 @@
+# Reuse the repository's existing environment when available.
+numpy
+cryptography
+# For minting, use the existing pinned sentence-transformers/torch environment.

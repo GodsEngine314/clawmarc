@@ -1,0 +1,47 @@
+{
+  "broader_validation_or_held_out_access": false,
+  "git_diff_cached_check_passed": true,
+  "jetson_port_benchmark_performed": false,
+  "local_environment": {
+    "cryptography": "46.0.4",
+    "numpy": "2.3.5",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.13.5"
+  },
+  "new_model_inference_performed": false,
+  "offline_test_suite": {
+    "cached_extraction_and_bad_digest_rejection": true,
+    "codec_corruption_and_boundary_ties": true,
+    "dense_sparse_scalar_BM25_parity": true,
+    "duplicate_output_rejected": true,
+    "mismatched_shared_profile_rejected": true,
+    "native_resident_packed_cosine_checked": true,
+    "synthetic_card_and_sidecar_pairs_exact": 6,
+    "synthetic_model_profiles": 3,
+    "tampered_index_rejected": true,
+    "test_methods_failed": 0,
+    "test_methods_passed": 3
+  },
+  "original_C_verifier_reference_cards_passed": 6,
+  "original_files_deleted": 0,
+  "original_files_modified": 0,
+  "original_producer_files_matching_A07": 5,
+  "original_research_results_not_remeasured": true,
+  "pilot_regression": {
+    "candidate_scores_exact": 159200,
+    "compressed_posting_sha256": "23811454ed4b4a7a4caf2ae542663488304cf7a7212b7bf5ff76f53cfa13cc15",
+    "fixed_posting_sha256": "3e4b9f86653eb7faca6877eb4247c05d296d443b1a87f4ecd9e99cae0c76c8ba",
+    "genuine_cards": 398,
+    "held_out_access": false,
+    "historical_cases_per_profile": 600,
+    "new_model_inference": false,
+    "prefix_certificates_matched": 2400,
+    "profile_cases": 1200,
+    "profile_row_map_hashes_matched": 2,
+    "status": "PILOT_PORT_REGRESSION_PASS",
+    "synthetic_vector_scores_checked": 1194
+  },
+  "status": "PORT_REGRESSION_PASS",
+  "upstream_archive_commit": "b3c9b8d60b73de6fdbd4b756b434f8015c25b128",
+  "upstream_archive_sha256": "718a9ca3c5d57010d5286a398a5dcece0213155c80cd7ae1ee1571f062410325"
+}

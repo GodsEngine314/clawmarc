@@ -1,0 +1,191 @@
+{
+  "A07_handoff_archive_sha256": "763d14efc5965c47664c7717ac0e9e42b0194ca73bd10e6099ebce76bd184e99",
+  "A07_preflight_archive_member": "current/runners/Clawmarc_S5_A07_Production_Preflight_20261128.pyz",
+  "derived_modules": {
+    "access.py": [
+      {
+        "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+        "definitions": [
+          "ARMS",
+          "Access"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "frozen_compressed.py"
+      }
+    ],
+    "bounded.py": [
+      {
+        "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+        "definitions": [
+          "K",
+          "top",
+          "family_scores",
+          "certificate",
+          "target_rank",
+          "metrics_from_rank"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "selective_kernel.py"
+      }
+    ],
+    "codec.py": [
+      {
+        "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+        "definitions": [
+          "CODEC",
+          "MAX",
+          "varint_into",
+          "encode",
+          "decode_value",
+          "decode",
+          "db_integrity",
+          "compress"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "frozen_codec.py"
+      }
+    ],
+    "lexical_index.py": [
+      {
+        "archive": "Clawmarc_A08_03C_Streaming_Lexical_Index_v1_1_20261130.pyz",
+        "extraction": "verbatim",
+        "member": "lexical_index.py"
+      }
+    ],
+    "producer.py": [
+      {
+        "archive": "A07 preflight",
+        "definitions": [
+          "SOURCE_PINS",
+          "OLD",
+          "NEW",
+          "need",
+          "sha",
+          "verify_source",
+          "ReusableEmbedding"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "s4_prototype.py"
+      }
+    ],
+    "reference_scoring.py": [
+      {
+        "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+        "extraction": "verbatim",
+        "member": "frozen_reference_scoring.py"
+      }
+    ],
+    "scoring.py": [
+      {
+        "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+        "definitions": [
+          "Pool",
+          "score",
+          "rank"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "frozen_scale.py"
+      }
+    ],
+    "sparse.py": [
+      {
+        "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+        "definitions": [
+          "score"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "sparse_kernel.py"
+      }
+    ],
+    "vector_kernel.py": [
+      {
+        "archive": "Clawmarc_A08_03B_Full_Vector_Retrieval_20261130.pyz",
+        "definitions": [
+          "ARMS",
+          "Pool",
+          "rank",
+          "eval_arm"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "__main__.py"
+      }
+    ],
+    "vector_math.py": [
+      {
+        "archive": "Clawmarc_A08_03B_Full_Vector_Retrieval_20261130.pyz",
+        "definitions": [
+          "norm",
+          "cached"
+        ],
+        "extraction": "selected definitions, imports adapted",
+        "member": "pilot.py"
+      }
+    ]
+  },
+  "integration_note": "catalog_index.py and reference/scripts/at_scale_*.py are new portable adapters, not historical benchmark orchestration.",
+  "original_producer_files_match_A07": true,
+  "sources": [
+    {
+      "archive": "Clawmarc_A08_03C_Streaming_Lexical_Index_v1_1_20261130.pyz",
+      "archive_sha256": "ad2ddcffacd91efcf640f2b768084ebaa7e8bc95e473031b484639818e18707b",
+      "member": "lexical_index.py",
+      "member_sha256": "77e68a701cb66d1d42857f31e77fc2810dc90241db8d781cacbc57c18f6614ff"
+    },
+    {
+      "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+      "archive_sha256": "ce848b3e94ca5c9666c89d7b5825594c2d2496ea43a19aea0d7b96fd88e07670",
+      "member": "frozen_reference_scoring.py",
+      "member_sha256": "d1df1f607f648e415096dace07673864ef9406076931cb85b72c17ff427dd886"
+    },
+    {
+      "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+      "archive_sha256": "ce848b3e94ca5c9666c89d7b5825594c2d2496ea43a19aea0d7b96fd88e07670",
+      "member": "frozen_codec.py",
+      "member_sha256": "6d8603c645ce6d6020651cc08b83664ec232ca864348f9b492bfd978837ac93c"
+    },
+    {
+      "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+      "archive_sha256": "ce848b3e94ca5c9666c89d7b5825594c2d2496ea43a19aea0d7b96fd88e07670",
+      "member": "frozen_scale.py",
+      "member_sha256": "610de562c1dcbedeb78f173c8ff1cf5f08e6c5137f084e951c2638120c74cfa4"
+    },
+    {
+      "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+      "archive_sha256": "ce848b3e94ca5c9666c89d7b5825594c2d2496ea43a19aea0d7b96fd88e07670",
+      "member": "sparse_kernel.py",
+      "member_sha256": "f34d238cf05e6d009b730adece48bdb65bdef9776934ed9553ad220464164f9a"
+    },
+    {
+      "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+      "archive_sha256": "ce848b3e94ca5c9666c89d7b5825594c2d2496ea43a19aea0d7b96fd88e07670",
+      "member": "selective_kernel.py",
+      "member_sha256": "c80a683131cd32b4044b76fa1ed94ea66446de1a3842083c1927f47a818af42a"
+    },
+    {
+      "archive": "Clawmarc_A08_05B_Exact_Bounded_Ranking_20261201.pyz",
+      "archive_sha256": "ce848b3e94ca5c9666c89d7b5825594c2d2496ea43a19aea0d7b96fd88e07670",
+      "member": "frozen_compressed.py",
+      "member_sha256": "e419d3f75acefc20493e8723cd9fa2dd103c7599373c603badd33f5e8c3e3f0e"
+    },
+    {
+      "archive": "A07 preflight",
+      "archive_sha256": "ae20fa18939c0e67809180e4471f2a78c2e4dc4fed23b7561fb4e7ae079dc7ff",
+      "member": "s4_prototype.py",
+      "member_sha256": "e671dfab2e62f3e9fea2bdb42a0cc8153e181d053874135ab87557190418e86b"
+    },
+    {
+      "archive": "Clawmarc_A08_03B_Full_Vector_Retrieval_20261130.pyz",
+      "archive_sha256": "cf302f0899bc554293bb86f021c12b7d67de11948e62c769a04579cfefac55f4",
+      "member": "pilot.py",
+      "member_sha256": "23abdf967f170f48b4a8d16349de71cb570690a69451e02e94bafca5d23edc01"
+    },
+    {
+      "archive": "Clawmarc_A08_03B_Full_Vector_Retrieval_20261130.pyz",
+      "archive_sha256": "cf302f0899bc554293bb86f021c12b7d67de11948e62c769a04579cfefac55f4",
+      "member": "__main__.py",
+      "member_sha256": "133f3debf16e5c142ffc99109018a304e2ab70e2d43b41bd5ab03123cad36be7"
+    }
+  ],
+  "upstream_git_archive_comment": "b3c9b8d60b73de6fdbd4b756b434f8015c25b128",
+  "upstream_zip_sha256": "718a9ca3c5d57010d5286a398a5dcece0213155c80cd7ae1ee1571f062410325"
+}
